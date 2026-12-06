@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ceilix — панель разработчика</title>
+<meta name="robots" content="noindex,nofollow">
+<style>
+:root{--bg:#f4f2f7;--card:#fff;--ink:#2e2538;--mut:#6b6f76;--acc:#4c3f59;--bad:#b3261e;--ok:#1a7f4b;--warn:#a96b00;--line:#ddd5e4}
+@media (prefers-color-scheme:dark){:root{--bg:#14161b;--card:#1e2530;--ink:#e3e7ee;--mut:#9aa3b0;--acc:#8d77a3;--line:#2c3644}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,Arial,sans-serif}
+.wrap{max-width:1000px;margin:0 auto;padding:14px}
+h1{font-size:22px;margin:8px 0 12px}h2{font-size:18px;margin:0 0 10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}
+input,select,button{font:inherit;padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);max-width:100%}
+button{cursor:pointer}button.p{background:var(--acc);color:#fff;border-color:var(--acc)}button.d{color:var(--bad);border-color:var(--bad)}
+button:disabled{opacity:.5}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mut);font-weight:600}.mut{color:var(--mut)}.bad{color:var(--bad)}.ok{color:var(--ok)}.warn{color:var(--warn)}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}.tabs button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+.scroll{overflow-x:auto}
+#msg{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:#2e2538;color:#fff;padding:10px 16px;border-radius:12px;display:none;max-width:90%;z-index:9}
+.hide{display:none}
+</style></head><body><div class="wrap">
+<h1>Ceilix — панель разработчика</h1>
+
+<div id="login" class="card">
+  <h2>Вход</h2>
+  <p class="mut">Почта и пароль разработчика. Доступ проверяет сервер: без записи в таблице разработчиков панель ничего не покажет.</p>
+  <div class="row"><input id="em" type="email" placeholder="Почта" autocomplete="username"></div>
+  <div class="row"><input id="pw" type="password" placeholder="Пароль" autocomplete="current-password"><button class="p" id="go">Войти</button></div>
+  <p class="mut" style="font-size:13px">Сервер ограничивает частоту попыток входа.</p>
+</div>
+
+<div id="app" class="hide">
+  <div class="row"><div class="tabs"><button data-t="pay" class="on">Заявки на оплату</button><button data-t="co">Компании</button><button data-t="set">Настройки</button></div><span style="flex:1"></span><span class="mut" id="who"></span><button id="out">Выйти</button></div>
+
+  <div id="t-pay" class="card"><div class="row"><h2 style="margin:0">Заявки на оплату</h2><select id="pst"><option value="claimed">Ожидают оплаты</option><option value="confirmed">Подтверждённые</option><option value="rejected">Отклонённые</option><option value="expired">Истекшие</option><option value="all">Все</option></select><input id="psearch" placeholder="Поиск: номер, компания, почта"></div><div class="scroll"><table id="ptab"></table></div></div>
+
+  <div id="t-co" class="card hide"><div class="row"><h2 style="margin:0">Компании</h2><input id="csearch" placeholder="Поиск: название или почта"></div><div class="scroll"><table id="ctab"></table></div></div>
+
+  <div id="t-set" class="card hide"><h2>Настройки</h2>
+    <div class="row"><label>Минимальная сборка приложения</label><input id="minb" type="number" min="0" style="width:110px"><button id="minsave">Сохранить</button></div>
+    <p class="mut" style="font-size:13px">Версии ниже этой номера сборки покажут «Нужна новая версия» и не смогут работать. По умолчанию 0 (все версии допускаются).</p>
+    <h2 style="margin-top:16px">Смена пароля</h2>
+    <div class="row"><input id="np" type="password" placeholder="Новый пароль (от 12 символов)" autocomplete="new-password"><button id="npsave">Сменить пароль</button></div>
+  </div>
+</div>
+<div id="msg"></div>
+</div>
+<script>
+/* Публичные значения (как в приложении). Секретных ключей здесь нет. */
+const SB_URL='https://slkdbityadzhhxbfcdjz.supabase.co';
+const SB_KEY='sb_publishable_4XGA9s6z5CB_Qc0PM8I61Q_oQ29d6j3';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let sess=null;
+function toast(t){const m=$('msg');m.textContent=t;m.style.display='block';clearTimeout(toast._t);toast._t=setTimeout(()=>m.style.display='none',4200)}
+const dmy=i=>{if(!i)return '—';const d=new Date(i);return d.toLocaleDateString('ru-RU')};
+const dmyt=i=>{if(!i)return '—';const d=new Date(i);return d.toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'})};
+async function api(path,opt={}){
+  const h={apikey:SB_KEY,'Content-Type':'application/json',Authorization:'Bearer '+(sess?sess.access_token:SB_KEY)};
+  let r=await fetch(SB_URL+path,{...opt,headers:Object.assign(h,opt.headers||{})});
+  if(r.status===401&&sess&&sess.refresh_token){await refresh();h.Authorization='Bearer '+sess.access_token;r=await fetch(SB_URL+path,{...opt,headers:h})}
+  return r;
+}
+async function refresh(){
+  const r=await fetch(SB_URL+'/auth/v1/token?grant_type=refresh_token',{method:'POST',headers:{apikey:SB_KEY,'Content-Type':'application/json'},body:JSON.stringify({refresh_token:sess.refresh_token})});
+  if(!r.ok){logout();throw new Error('session')}
+  const j=await r.json();sess={access_token:j.access_token,refresh_token:j.refresh_token,expires_at:j.expires_at};sessionStorage.setItem('cxdev',JSON.stringify(sess));
+}
+async function rpc(n,b){const r=await api('/rest/v1/rpc/'+n,{method:'POST',body:JSON.stringify(b||{})});if(!r.ok){const j=await r.json().catch(()=>({}));throw new Error(j.message||('HTTP '+r.status))}return r.status===204?null:r.json()}
+async function login(){
+  const email=$('em').value.trim(),password=$('pw').value;
+  if(!email||!password)return toast('Введи почту и пароль');
+  $('go').disabled=true;
+  try{
+    const r=await fetch(SB_URL+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:SB_KEY,'Content-Type':'application/json'},body:JSON.stringify({email,password})});
+    const j=await r.json();
+    if(!r.ok)return toast(j.error_description||j.msg||'Неверная почта или пароль');
+    sess={access_token:j.access_token,refresh_token:j.refresh_token,expires_at:j.expires_at};
+    sessionStorage.setItem('cxdev',JSON.stringify(sess));
+    await enter();
+  }catch(e){toast('Нет связи с сервером')}finally{$('go').disabled=false;$('pw').value=''}
+}
+async function enter(){
+  try{
+    const s=await rpc('my_status');
+    if(!s||!s.isDev){logout();return toast('Этот аккаунт не разработчик')}
+    $('login').classList.add('hide');$('app').classList.remove('hide');$('who').textContent=$('em').value||'разработчик';
+    await Promise.all([loadPay(),loadCo(),loadMin()]);
+  }catch(e){logout();toast('Не удалось войти: '+e.message)}
+}
+function logout(){sess=null;sessionStorage.removeItem('cxdev');$('app').classList.add('hide');$('login').classList.remove('hide')}
+$('go').onclick=login;$('pw').addEventListener('keydown',e=>{if(e.key==='Enter')login()});$('out').onclick=logout;
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));['pay','co','set'].forEach(t=>$('t-'+t).classList.toggle('hide',t!==b.dataset.t))});
+
+/* ---- заявки ---- */
+let PAY=[],CO=[];
+const PST={claimed:'Ожидает',confirmed:'Подтверждена',rejected:'Отклонена',expired:'Истекла',cancelled:'Отменена'};
+async function loadPay(){PAY=await rpc('dev_payments',{p_status:$('pst').value});paintPay()}
+function paintPay(){
+  const q=$('psearch').value.trim().toLowerCase();
+  const rows=PAY.filter(p=>!q||[p.code,p.companyName,p.email].join(' ').toLowerCase().includes(q));
+  $('ptab').innerHTML='<tr><th>№</th><th>Компания / почта</th><th>Срок и места</th><th>Сумма</th><th>Статус</th><th></th></tr>'+(rows.map(p=>`<tr><td><b>${esc(p.code)}</b><br><span class="mut">${dmyt(p.createdAt)}</span></td><td>${esc(p.companyName)}<br><span class="mut">${esc(p.email||'')}</span></td><td>${p.months} мес<br><span class="mut">${p.admins} адм., ${p.workers} исп.</span></td><td>$${Number(p.amountUsd).toFixed(2)}</td><td>${esc(PST[p.status]||p.status)}</td><td>${p.status==='claimed'||p.status==='expired'?`<button class="p" onclick="confirmPay(${p.id})">Подтвердить</button> <button onclick="adjustPay(${p.id})">Изменить срок</button> <button class="d" onclick="rejectPay(${p.id})">Отклонить</button>`:''}</td></tr>`).join('')||'<tr><td colspan="6" class="mut">Нет заявок</td></tr>');
+}
+$('pst').onchange=()=>loadPay().catch(e=>toast(e.message));$('psearch').oninput=paintPay;
+window.confirmPay=async id=>{const p=PAY.find(x=>x.id===id);if(!confirm(`Подтвердить оплату № ${p.code}: ${p.companyName}, ${p.months} мес, $${Number(p.amountUsd).toFixed(2)}?`))return;try{await rpc('dev_confirm_payment',{p_id:id});toast('Подтверждено, срок продлён');await Promise.all([loadPay(),loadCo()])}catch(e){toast(e.message)}};
+window.adjustPay=async id=>{const p=PAY.find(x=>x.id===id);
+  const m=Number(prompt('Срок, месяцев (1, 3 или 12):',p.months));if(![1,3,12].includes(m))return toast('Срок: 1, 3 или 12');
+  const a=Math.round(Number(prompt('Администраторов:',p.admins)));const w=Math.round(Number(prompt('Исполнителей:',p.workers)));
+  if(!(a>=1)||!(w>=0))return toast('Проверь числа');
+  try{await rpc('dev_confirm_payment',{p_id:id,p_months:m,p_admins:a,p_workers:w});toast('Подтверждено с изменениями');await Promise.all([loadPay(),loadCo()])}catch(e){toast(e.message)}};
+window.rejectPay=async id=>{const n=prompt('Причина (необязательно):','');if(n===null)return;try{await rpc('dev_reject_payment',{p_id:id,p_note:n||null});toast('Отклонено');await loadPay()}catch(e){toast(e.message)}};
+
+/* ---- компании ---- */
+const STATE={active:['Активна','ok'],grace:['Льготные дни','warn'],readonly:['Только просмотр','bad']};
+async function loadCo(){CO=await rpc('dev_companies');paintCo()}
+function paintCo(){
+  const q=$('csearch').value.trim().toLowerCase();
+  const rows=CO.filter(c=>!q||[c.name,c.ownerEmail].join(' ').toLowerCase().includes(q));
+  $('ctab').innerHTML='<tr><th>Компания</th><th>Подписка</th><th>Места</th><th>Активность</th><th></th></tr>'+(rows.map(c=>{const s=STATE[c.state]||[c.state,''];const until=c.unlimited?'бессрочно':dmy(c.paidUntil&&c.trialUntil?(c.paidUntil>c.trialUntil?c.paidUntil:c.trialUntil):(c.paidUntil||c.trialUntil));
+    return `<tr><td><b>${esc(c.name)}</b><br><span class="mut">${esc(c.ownerEmail||'')}</span><br><span class="mut">создана ${dmy(c.createdAt)}</span></td><td><span class="${s[1]}">${esc(s[0])}</span>${c.revoked?' · <span class="bad">отозвана</span>':''}<br><span class="mut">${esc(c.plan||'')} · до ${esc(until)}</span></td><td>адм. ${c.usedAdmin}/${c.seatsAdmin}<br>исп. ${c.usedWorker}/${c.seatsWorker}</td><td class="mut">${dmyt(c.lastActivity)}</td><td><button onclick="extend('${esc(c.id)}')">Продлить</button> <button onclick="revoke('${esc(c.id)}',${c.revoked?'false':'true'})" class="${c.revoked?'':'d'}">${c.revoked?'Вернуть лицензию':'Отозвать лицензию'}</button> <button class="d" onclick="delCo('${esc(c.id)}')">Удалить</button></td></tr>`}).join('')||'<tr><td colspan="5" class="mut">Нет компаний</td></tr>');
+}
+$('csearch').oninput=paintCo;
+window.extend=async id=>{const c=CO.find(x=>x.id===id);
+  const def=new Date(Math.max(Date.now(),c.paidUntil?new Date(c.paidUntil).getTime():0)+30*86400000).toISOString().slice(0,10);
+  const d=prompt('Подписка до (ГГГГ-ММ-ДД):',def);if(!d)return;if(!/^\d{4}-\d{2}-\d{2}$/.test(d))return toast('Формат: 2027-01-31');
+  const a=Math.round(Number(prompt('Администраторов:',c.seatsAdmin)));const w=Math.round(Number(prompt('Исполнителей:',c.seatsWorker)));
+  if(!(a>=1)||!(w>=0))return toast('Проверь числа');
+  try{await rpc('dev_set_subscription',{p_company:id,p_paid_until:d+'T23:59:59+06:00',p_admins:a,p_workers:w,p_unlimited:false});toast('Срок и места обновлены');await loadCo()}catch(e){toast(e.message)}};
+window.revoke=async(id,v)=>{const c=CO.find(x=>x.id===id);if(!confirm((v?'Отозвать лицензию у «':'Вернуть лицензию «')+c.name+'»? '+(v?'Компания перейдёт в режим «только просмотр» сразу.':'')))return;try{await rpc('dev_set_revoked',{p_company:id,p_revoked:v});toast(v?'Лицензия отозвана':'Лицензия возвращена');await loadCo()}catch(e){toast(e.message)}};
+window.delCo=async id=>{const c=CO.find(x=>x.id===id);const n=prompt('УДАЛЕНИЕ БЕЗ ВОЗВРАТА: все данные компании, участники и заявки. Введи название компании «'+c.name+'» точно:');if(n===null)return;try{await rpc('dev_delete_company',{p_company:id,p_confirm_name:n});toast('Компания удалена');await Promise.all([loadCo(),loadPay()])}catch(e){toast(e.message==='name_mismatch'?'Название не совпало':e.message==='main_protected'?'Главную компанию отсюда удалить нельзя':e.message)}};
+
+/* ---- настройки ---- */
+async function loadMin(){const s=await rpc('my_status');$('minb').value=Number(s.minBuild)||0}
+$('minsave').onclick=async()=>{try{await rpc('dev_set_min_build',{p_build:Math.max(0,Math.round(Number($('minb').value)||0))});toast('Сохранено')}catch(e){toast(e.message)}};
+$('npsave').onclick=async()=>{const p=$('np').value;if(p.length<12)return toast('Пароль от 12 символов');
+  const r=await api('/auth/v1/user',{method:'PUT',body:JSON.stringify({password:p})});if(r.ok){$('np').value='';toast('Пароль изменён')}else{const j=await r.json().catch(()=>({}));toast(j.msg||j.message||'Не удалось сменить пароль')}};
+try{const s=JSON.parse(sessionStorage.getItem('cxdev')||'null');if(s&&s.access_token){sess=s;enter()}}catch(e){}
+</script></body></html>
