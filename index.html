@@ -33,7 +33,7 @@ th{color:var(--mut);font-weight:600}.mut{color:var(--mut)}.bad{color:var(--bad)}
 <div id="app" class="hide">
   <div class="row"><div class="tabs"><button data-t="pay" class="on">Заявки на оплату</button><button data-t="co">Компании</button><button data-t="set">Настройки</button></div><span style="flex:1"></span><span class="mut" id="who"></span><button id="out">Выйти</button></div>
 
-  <div id="t-pay" class="card"><div class="row"><h2 style="margin:0">Заявки на оплату</h2><select id="pst"><option value="claimed">Ожидают оплаты</option><option value="confirmed">Подтверждённые</option><option value="rejected">Отклонённые</option><option value="expired">Истекшие</option><option value="all">Все</option></select><input id="psearch" placeholder="Поиск: номер, компания, почта"></div><div class="scroll"><table id="ptab"></table></div></div>
+  <div id="t-pay" class="card"><div class="row"><h2 style="margin:0">Заявки на оплату</h2><select id="pst"><option value="claimed">Нажали «Оплатил(а)»</option><option value="requested">Только запросили номер</option><option value="confirmed">Подтверждённые</option><option value="rejected">Отклонённые</option><option value="expired">Истекшие</option><option value="all">Все</option></select><input id="psearch" placeholder="Поиск: номер, компания, почта"></div><div class="scroll"><table id="ptab"></table></div></div>
 
   <div id="t-co" class="card hide"><div class="row"><h2 style="margin:0">Компании</h2><input id="csearch" placeholder="Поиск: название или почта"></div><div class="scroll"><table id="ctab"></table></div></div>
 
@@ -95,20 +95,25 @@ document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{document.que
 
 /* ---- заявки ---- */
 let PAY=[],CO=[];
-const PST={claimed:'Ожидает',confirmed:'Подтверждена',rejected:'Отклонена',expired:'Истекла',cancelled:'Отменена'};
+const MODN={control:'Контроль работников',payroll:'Зарплаты',drawings:'Чертежи',estimates:'Сметы'};
+const modTxt=m=>(m&&m.length)?m.map(x=>MODN[x]||x).join(', '):'только основа';
+const KIND={renew:'Продление',topup:'Докупка'};
+const PST={requested:'Запросил номер',claimed:'Ожидает проверки',confirmed:'Подтверждена',rejected:'Отклонена',expired:'Истекла',cancelled:'Отменена'};
 async function loadPay(){PAY=await rpc('dev_payments',{p_status:$('pst').value});paintPay()}
 function paintPay(){
   const q=$('psearch').value.trim().toLowerCase();
   const rows=PAY.filter(p=>!q||[p.code,p.companyName,p.email].join(' ').toLowerCase().includes(q));
-  $('ptab').innerHTML='<tr><th>№</th><th>Компания / почта</th><th>Срок и места</th><th>Сумма</th><th>Статус</th><th></th></tr>'+(rows.map(p=>`<tr><td><b>${esc(p.code)}</b><br><span class="mut">${dmyt(p.createdAt)}</span></td><td>${esc(p.companyName)}<br><span class="mut">${esc(p.email||'')}</span></td><td>${p.months} мес<br><span class="mut">${p.admins} адм., ${p.workers} исп.</span></td><td>$${Number(p.amountUsd).toFixed(2)}</td><td>${esc(PST[p.status]||p.status)}</td><td>${p.status==='claimed'||p.status==='expired'?`<button class="p" onclick="confirmPay(${p.id})">Подтвердить</button> <button onclick="adjustPay(${p.id})">Изменить срок</button> <button class="d" onclick="rejectPay(${p.id})">Отклонить</button>`:''}</td></tr>`).join('')||'<tr><td colspan="6" class="mut">Нет заявок</td></tr>');
+  $('ptab').innerHTML='<tr><th>№</th><th>Компания / почта</th><th>Срок и места</th><th>Сумма</th><th>Статус</th><th></th></tr>'+(rows.map(p=>`<tr><td><b>${esc(p.code)}</b><br><span class="mut">${dmyt(p.createdAt)}</span></td><td>${esc(p.companyName)}<br><span class="mut">${esc(p.email||'')}</span></td><td><b>${esc(KIND[p.kind]||p.kind||'')}</b>${p.kind==='topup'?'':' · '+p.months+' мес'}<br><span class="mut">${p.admins} адм., ${p.workers} исп.</span><br><span class="mut">${esc(modTxt(p.modules))}</span></td><td>$${Number(p.amountUsd).toFixed(2)}</td><td>${esc(PST[p.status]||p.status)}${p.provisional?'<br><span class="warn">сутки доступа выданы</span>':''}</td><td>${p.status==='claimed'||p.status==='requested'||p.status==='expired'?`<button class="p" onclick="confirmPay(${p.id})">Подтвердить</button> <button onclick="adjustPay(${p.id})">Изменить срок</button> <button class="d" onclick="rejectPay(${p.id})">Отклонить</button>`:''}</td></tr>`).join('')||'<tr><td colspan="6" class="mut">Нет заявок</td></tr>');
 }
 $('pst').onchange=()=>loadPay().catch(e=>toast(e.message));$('psearch').oninput=paintPay;
-window.confirmPay=async id=>{const p=PAY.find(x=>x.id===id);if(!confirm(`Подтвердить оплату № ${p.code}: ${p.companyName}, ${p.months} мес, $${Number(p.amountUsd).toFixed(2)}?`))return;try{await rpc('dev_confirm_payment',{p_id:id});toast('Подтверждено, срок продлён');await Promise.all([loadPay(),loadCo()])}catch(e){toast(e.message)}};
+window.confirmPay=async id=>{const p=PAY.find(x=>x.id===id);if(!confirm(`Подтвердить оплату № ${p.code}: ${p.companyName}, ${KIND[p.kind]||''} ${p.kind==='topup'?'':p.months+' мес, '}$${Number(p.amountUsd).toFixed(2)}?\nМодули: ${modTxt(p.modules)}`))return;try{await rpc('dev_confirm_payment',{p_id:id});toast('Подтверждено, срок продлён');await Promise.all([loadPay(),loadCo()])}catch(e){toast(e.message)}};
 window.adjustPay=async id=>{const p=PAY.find(x=>x.id===id);
   const m=Number(prompt('Срок, месяцев (1, 3 или 12):',p.months));if(![1,3,12].includes(m))return toast('Срок: 1, 3 или 12');
   const a=Math.round(Number(prompt('Администраторов:',p.admins)));const w=Math.round(Number(prompt('Исполнителей:',p.workers)));
   if(!(a>=1)||!(w>=0))return toast('Проверь числа');
-  try{await rpc('dev_confirm_payment',{p_id:id,p_months:m,p_admins:a,p_workers:w});toast('Подтверждено с изменениями');await Promise.all([loadPay(),loadCo()])}catch(e){toast(e.message)}};
+  const mo=prompt('Модули через запятую (control, payroll, drawings, estimates; пусто — только основа):',(p.modules||[]).join(','));if(mo===null)return;
+  const mods=mo.split(',').map(x=>x.trim()).filter(x=>MODN[x]);
+  try{await rpc('dev_confirm_payment',{p_id:id,p_months:m,p_admins:a,p_workers:w,p_modules:mods});toast('Подтверждено с изменениями');await Promise.all([loadPay(),loadCo()])}catch(e){toast(e.message)}};
 window.rejectPay=async id=>{const n=prompt('Причина (необязательно):','');if(n===null)return;try{await rpc('dev_reject_payment',{p_id:id,p_note:n||null});toast('Отклонено');await loadPay()}catch(e){toast(e.message)}};
 
 /* ---- компании ---- */
@@ -117,8 +122,8 @@ async function loadCo(){CO=await rpc('dev_companies');paintCo()}
 function paintCo(){
   const q=$('csearch').value.trim().toLowerCase();
   const rows=CO.filter(c=>!q||[c.name,c.ownerEmail].join(' ').toLowerCase().includes(q));
-  $('ctab').innerHTML='<tr><th>Компания</th><th>Подписка</th><th>Места</th><th>Активность</th><th></th></tr>'+(rows.map(c=>{const s=STATE[c.state]||[c.state,''];const until=c.unlimited?'бессрочно':dmy(c.paidUntil&&c.trialUntil?(c.paidUntil>c.trialUntil?c.paidUntil:c.trialUntil):(c.paidUntil||c.trialUntil));
-    return `<tr><td><b>${esc(c.name)}</b><br><span class="mut">${esc(c.ownerEmail||'')}</span><br><span class="mut">создана ${dmy(c.createdAt)}</span></td><td><span class="${s[1]}">${esc(s[0])}</span>${c.revoked?' · <span class="bad">отозвана</span>':''}<br><span class="mut">${esc(c.plan||'')} · до ${esc(until)}</span></td><td>адм. ${c.usedAdmin}/${c.seatsAdmin}<br>исп. ${c.usedWorker}/${c.seatsWorker}</td><td class="mut">${dmyt(c.lastActivity)}</td><td><button onclick="extend('${esc(c.id)}')">Продлить</button> <button onclick="revoke('${esc(c.id)}',${c.revoked?'false':'true'})" class="${c.revoked?'':'d'}">${c.revoked?'Вернуть лицензию':'Отозвать лицензию'}</button> <button class="d" onclick="delCo('${esc(c.id)}')">Удалить</button></td></tr>`}).join('')||'<tr><td colspan="5" class="mut">Нет компаний</td></tr>');
+  $('ctab').innerHTML='<tr><th>Компания</th><th>Подписка</th><th>Места</th><th>Активность</th><th>Данные, МБ</th><th></th></tr>'+(rows.map(c=>{const s=STATE[c.state]||[c.state,''];const until=c.unlimited?'бессрочно':dmy(c.paidUntil&&c.trialUntil?(c.paidUntil>c.trialUntil?c.paidUntil:c.trialUntil):(c.paidUntil||c.trialUntil));
+    return `<tr><td><b>${esc(c.name)}</b><br><span class="mut">${esc(c.ownerEmail||'')}</span><br><span class="mut">создана ${dmy(c.createdAt)}</span></td><td><span class="${s[1]}">${esc(s[0])}</span>${c.revoked?' · <span class="bad">отозвана</span>':''}<br><span class="mut">${esc(c.plan||'')} · до ${esc(until)}</span><br><span class="mut">${esc(modTxt(c.modules))}</span></td><td>адм. ${c.usedAdmin}/${c.seatsAdmin}<br>исп. ${c.usedWorker}/${c.seatsWorker}</td><td class="mut">${dmyt(c.lastActivity)}</td><td>${Number(c.mbTotal||0).toFixed(2)}<br><span class="mut">чертежи: ${Number(c.mbDrawings||0).toFixed(2)}</span></td><td><button onclick="extend('${esc(c.id)}')">Продлить</button> <button onclick="revoke('${esc(c.id)}',${c.revoked?'false':'true'})" class="${c.revoked?'':'d'}">${c.revoked?'Вернуть лицензию':'Отозвать лицензию'}</button> <button class="d" onclick="delCo('${esc(c.id)}')">Удалить</button></td></tr>`}).join('')||'<tr><td colspan="6" class="mut">Нет компаний</td></tr>');
 }
 $('csearch').oninput=paintCo;
 window.extend=async id=>{const c=CO.find(x=>x.id===id);
@@ -126,7 +131,9 @@ window.extend=async id=>{const c=CO.find(x=>x.id===id);
   const d=prompt('Подписка до (ГГГГ-ММ-ДД):',def);if(!d)return;if(!/^\d{4}-\d{2}-\d{2}$/.test(d))return toast('Формат: 2027-01-31');
   const a=Math.round(Number(prompt('Администраторов:',c.seatsAdmin)));const w=Math.round(Number(prompt('Исполнителей:',c.seatsWorker)));
   if(!(a>=1)||!(w>=0))return toast('Проверь числа');
-  try{await rpc('dev_set_subscription',{p_company:id,p_paid_until:d+'T23:59:59+06:00',p_admins:a,p_workers:w,p_unlimited:false});toast('Срок и места обновлены');await loadCo()}catch(e){toast(e.message)}};
+  const mo=prompt('Модули через запятую (control, payroll, drawings, estimates; пусто — только основа):',(c.modules||[]).join(','));if(mo===null)return;
+  const mods=mo.split(',').map(x=>x.trim()).filter(x=>MODN[x]);
+  try{await rpc('dev_set_subscription',{p_company:id,p_paid_until:d+'T23:59:59+06:00',p_admins:a,p_workers:w,p_unlimited:false,p_modules:mods});toast('Срок и места обновлены');await loadCo()}catch(e){toast(e.message)}};
 window.revoke=async(id,v)=>{const c=CO.find(x=>x.id===id);if(!confirm((v?'Отозвать лицензию у «':'Вернуть лицензию «')+c.name+'»? '+(v?'Компания перейдёт в режим «только просмотр» сразу.':'')))return;try{await rpc('dev_set_revoked',{p_company:id,p_revoked:v});toast(v?'Лицензия отозвана':'Лицензия возвращена');await loadCo()}catch(e){toast(e.message)}};
 window.delCo=async id=>{const c=CO.find(x=>x.id===id);const n=prompt('УДАЛЕНИЕ БЕЗ ВОЗВРАТА: все данные компании, участники и заявки. Введи название компании «'+c.name+'» точно:');if(n===null)return;try{await rpc('dev_delete_company',{p_company:id,p_confirm_name:n});toast('Компания удалена');await Promise.all([loadCo(),loadPay()])}catch(e){toast(e.message==='name_mismatch'?'Название не совпало':e.message==='main_protected'?'Главную компанию отсюда удалить нельзя':e.message)}};
 
